@@ -15,12 +15,16 @@ import {
   ArrowDownRight,
   ChevronLeft,
   ChevronRight,
+  Pencil,
 } from "lucide-react";
 
 /* ------------------------------------------------------------------ */
 /* Tipe & bantuan                                                       */
 /* Data diambil dari API Laravel: GET /dashboard dan GET /pesanan.      */
 /* ------------------------------------------------------------------ */
+
+// Data pesanan dari API membawa db_id (dipakai tombol Ubah)
+type OrderApi = Order & { db_id?: number };
 
 type Stat = {
   label: string;
@@ -106,7 +110,7 @@ const ambilOrders = (p: Periode) =>
     .get("/pesanan", {
       params: { dari: p.dari, sampai: p.sampai, per_page: 100 },
     })
-    .then((res) => (res.data?.data ?? []) as Order[]);
+    .then((res) => (res.data?.data ?? []) as OrderApi[]);
 
 const card = "rounded-2xl border border-white/10 bg-[#141414] p-5";
 const label = "font-mono text-xs text-neutral-400";
@@ -205,7 +209,7 @@ export default function DashboardPage() {
   const [products, setProducts] = useState<MenuTerlaris[]>([]);
   const [tahun, setTahun] = useState<number | null>(null);
   const [sumber, setSumber] = useState<"memuat" | "api" | "gagal">("memuat");
-  const [ordersMap, setOrdersMap] = useState<Record<string, Order[]>>({});
+  const [ordersMap, setOrdersMap] = useState<Record<string, OrderApi[]>>({});
   const [rb, setRb] = useState(0);
   const [sel, setSel] = useState<Order | null>(null);
   const [hal, setHal] = useState(1);
@@ -464,7 +468,6 @@ export default function DashboardPage() {
                   {cur.value} pesanan · menampilkan {orders.length}
                 </p>
               </div>
-              
             </div>
 
             {orders.length === 0 ? (
@@ -483,8 +486,9 @@ export default function DashboardPage() {
                         <th className="w-28 px-3 py-2.5 font-medium first:rounded-l-lg sm:w-44">
                           Tanggal
                         </th>
-                        <th className="px-3 py-2.5 font-medium last:rounded-r-lg">
-                          Lokasi
+                        <th className="px-3 py-2.5 font-medium">Lokasi</th>
+                        <th className="w-12 px-3 py-2.5 font-medium last:rounded-r-lg">
+                          <span className="sr-only">Ubah</span>
                         </th>
                       </tr>
                     </thead>
@@ -507,13 +511,28 @@ export default function DashboardPage() {
                             {tanggalSingkat(od.tanggal)}
                           </td>
                           <td className="break-words px-3 py-3">{od.lokasi}</td>
+                          <td className="px-2 py-3 text-right">
+                            {od.db_id !== undefined && (
+                              <Link
+                                href={`/pesanan/baru?id=${od.db_id}`}
+                                onClick={(e) => e.stopPropagation()}
+                                onKeyDown={(e) => e.stopPropagation()}
+                                aria-label={`Ubah pesanan ${od.id}`}
+                                title="Ubah pesanan"
+                                className="inline-grid size-8 place-items-center rounded-lg text-neutral-500 transition-colors hover:bg-white/10 hover:text-neutral-200"
+                              >
+                                <Pencil className="size-4" />
+                              </Link>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
                 <p className="mt-3 text-xs text-neutral-500">
-                  Klik salah satu baris untuk melihat detail pesanan.
+                  Klik salah satu baris untuk melihat detail pesanan, atau ikon
+                  pensil untuk mengubahnya.
                 </p>
                 <Pagination
                   total={orders.length}
@@ -547,13 +566,7 @@ export default function DashboardPage() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="bg-white/5 text-left text-[11px] uppercase text-neutral-400">
-                      {[
-                        "Menu",
-                       
-                        "Pesanan",
-                        "Pertumbuhan",
-                        "Porsi",
-                      ].map((h) => (
+                      {["Menu", "Pesanan", "Pertumbuhan", "Porsi"].map((h) => (
                         <th
                           key={h}
                           className="px-3 py-2.5 font-medium first:rounded-l-lg last:rounded-r-lg"
@@ -567,7 +580,7 @@ export default function DashboardPage() {
                     {menuTampil.map((p) => (
                       <tr key={p.name}>
                         <td className="px-3 py-3">{p.name}</td>
-                     
+
                         <td className="px-3 py-3 font-mono">{p.orders}</td>
                         <td className="px-3 py-3">
                           <span

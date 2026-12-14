@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import axios from "axios";
 import {
   Check,
@@ -43,12 +45,15 @@ const formKosong = {
   meja: "",
   taplak: "",
   keterangan: "",
+  status: "DP",
 };
 type Form = typeof formKosong;
 type PaketItem = { id?: number; nama: string; harga: number; isi: string[] };
 
 // Item isi paket berbentuk "Bakso / Sup Kimlo" = pelanggan memilih salah satu
 const opsi = (x: string) => x.split(/\s*\/\s*/).filter(Boolean);
+
+const STATUS = ["Lunas", "DP", "Batal"] as const;
 
 // "25000", "25.000", atau "25000.00" -> 25000
 const angka = (v: string | number) =>
@@ -129,7 +134,7 @@ function Field({
   );
 }
 
-export default function PesananBaruPage() {
+function PesananForm() {
   const [form, setForm] = useState<Form>(formKosong);
   const [bonus, setBonus] = useState<string[]>([]);
   const [bonusInput, setBonusInput] = useState("");
@@ -137,6 +142,12 @@ export default function PesananBaruPage() {
   const [pilihan, setPilihan] = useState<Record<number, string>>({});
   const [preview, setPreview] = useState(true);
   const [msg, setMsg] = useState("");
+  // Mode ubah: alamat /pesanan/baru?id=12 membuka pesanan yang sudah ada
+  const idEdit = Number(useSearchParams().get("id")) || null;
+  const [noEdit, setNoEdit] = useState<string | null>(null);
+  const [memuatOrder, setMemuatOrder] = useState(idEdit !== null);
+  // Sup / es yang tersimpan di pesanan, dipakai untuk menandai pilihan "A / B"
+  const [awal, setAwal] = useState<{ sup: string; es: string } | null>(null);
 
   const [daftarPaket, setDaftarPaket] = useState<PaketItem[]>(menuList);
   const [sumberPaket, setSumberPaket] = useState<"memuat" | "api" | "lokal">(
@@ -171,6 +182,38 @@ export default function PesananBaruPage() {
       .catch(() => setSumberPaket("lokal"));
   }, []);
 
+  // Mode ubah: muat pesanan yang akan diubah
+  useEffect(() => {
+    if (idEdit === null) return;
+    api
+      .get(`/pesanan/${idEdit}`)
+      .then((res) => {
+        const o = res.data?.data ?? res.data;
+        const x = o.extra ?? {};
+        const [namaPaket, qty = ""] = String(o.item ?? "").split(" ×");
+        setForm({
+          tanggal: o.tanggal ?? "",
+          nama: o.customer ?? "",
+          hp: x.hp ?? "",
+          lokasi: o.lokasi ?? "",
+          gps: x.gps ?? "",
+          jam: x.jam ?? "",
+          paket: namaPaket,
+          dataTambahan: x.dataTambahan ?? "",
+          jumlah: qty,
+          meja: x.meja ?? "",
+          taplak: x.taplak ?? "",
+          keterangan: x.keterangan ?? "",
+          status: o.status ?? "DP",
+        });
+        setBonus(x.bonus ?? []);
+        setAwal({ sup: x.sup ?? "", es: x.es ?? "" });
+        setNoEdit(o.id ?? null);
+      })
+      .catch(() => setMsg("Pesanan tidak bisa dimuat. Cek koneksi ke server."))
+      .finally(() => setMemuatOrder(false));
+  }, [idEdit]);
+
   const set = <K extends keyof Form>(k: K, v: Form[K]) =>
     setForm((f) => ({ ...f, [k]: v }));
   // Pintasan untuk input teks: {...f("nama")}
@@ -187,15 +230,30 @@ export default function PesananBaruPage() {
   const gpsLink = gpsKeLink(form.gps);
   const gpsAdaLink = gpsLink.startsWith("http");
   const paketMenu = daftarPaket.find((p) => p.nama === form.paket);
+  // Pilihan untuk item "A / B": yang dipilih pengguna, atau (mode ubah) yang tersimpan di pesanan
+  const pil = (i: number, x: string) => {
+    if (pilihan[i] !== undefined) return pilihan[i];
+    if (!awal) return "";
+    const simpanan = [awal.sup, awal.es]
+      .filter(Boolean)
+      .map((a) => a.toLowerCase());
+    return (
+      opsi(x).find((p) =>
+        simpanan.some(
+          (a) => a.includes(p.toLowerCase()) || p.toLowerCase().includes(a),
+        ),
+      ) ?? ""
+    );
+  };
   // "A / B" diganti pilihan pelanggan kalau sudah dipilih
   const isiTerpilih = (paketMenu?.isi ?? []).map((x, i) =>
-    opsi(x).length > 1 && pilihan[i] ? pilihan[i] : x,
+    opsi(x).length > 1 && pil(i, x) ? pil(i, x) : x,
   );
 
   // Data ringkasan: nilai kosong ditulis "" (di layar tampil "-",
   // di kertas bagian itu disembunyikan)
   const data: DataRingkasan = {
-    noPesanan: "Baru",
+    noPesanan: noEdit ?? "Baru",
     tanggal: tanggalLengkap(form.tanggal),
     jam: form.jam,
     nama: form.nama,
@@ -288,7 +346,7 @@ export default function PesananBaruPage() {
                 : "";
     if (kurang) return setMsg(`Isi ${kurang} dulu.`);
     const belumPilih = paketMenu?.isi.find(
-      (x, i) => opsi(x).length > 1 && !pilihan[i],
+      (x, i) => opsi(x).length > 1 && !pil(i, x),
     );
     if (belumPilih) return setMsg(`Pilih salah satu dulu: ${belumPilih}.`);
     if (!paketMenu || paketMenu.id === undefined)
@@ -298,7 +356,7 @@ export default function PesananBaruPage() {
 
     // Pilihan "A / B" yang dipilih pelanggan (sup & es tetap disimpan di kolom lama)
     const terpilih = paketMenu.isi.flatMap((x, i) =>
-      opsi(x).length > 1 && pilihan[i] ? [pilihan[i]] : [],
+      opsi(x).length > 1 && pil(i, x) ? [pil(i, x)] : [],
     );
 
     setMenyimpan(true);
@@ -320,15 +378,23 @@ export default function PesananBaruPage() {
         warna_taplak: form.taplak || null,
         bonus,
         keterangan: form.keterangan || null,
+        ...(idEdit !== null ? { status: form.status } : {}),
       };
-      const res = await api.post("/pesanan", payload);
+      const res =
+        idEdit !== null
+          ? await api.put(`/pesanan/${idEdit}`, payload)
+          : await api.post("/pesanan", payload);
       const p = res.data?.data ?? res.data;
-      kosongkanForm();
-      setMsg(
-        p?.id
-          ? `Pesanan ${p.id} tersimpan. Form sudah dikosongkan.`
-          : "Pesanan tersimpan. Form sudah dikosongkan.",
-      );
+      if (idEdit !== null) {
+        setMsg(`Pesanan ${p?.id ?? noEdit ?? ""} diperbarui.`);
+      } else {
+        kosongkanForm();
+        setMsg(
+          p?.id
+            ? `Pesanan ${p.id} tersimpan. Form sudah dikosongkan.`
+            : "Pesanan tersimpan. Form sudah dikosongkan.",
+        );
+      }
     } catch (err) {
       setMsg(pesanError(err));
     } finally {
@@ -419,15 +485,22 @@ export default function PesananBaruPage() {
       <div className="px-6 py-5">
         <p className="text-xs text-neutral-500">
           Pesanan <span className="mx-1">›</span>{" "}
-          <span className="text-neutral-300">Pesanan Baru</span>
+          <span className="text-neutral-300">
+            {idEdit !== null
+              ? `Ubah Pesanan${noEdit ? ` ${noEdit}` : ""}`
+              : "Pesanan Baru"}
+          </span>
         </p>
 
         <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-medium">Pesanan Baru</h1>
+            <h1 className="text-2xl font-medium">
+              {idEdit !== null ? "Ubah Pesanan" : "Pesanan Baru"}
+            </h1>
             <p className="mt-1 text-sm text-neutral-400">
-              Isi data acara, simpan pesanan, lalu kirim konfirmasi ke
-              pelanggan.
+              {idEdit !== null
+                ? "Ubah data pesanan, lalu simpan perubahannya."
+                : "Isi data acara, simpan pesanan, lalu kirim konfirmasi ke pelanggan."}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -439,9 +512,11 @@ export default function PesananBaruPage() {
               )}
               {preview ? "Sembunyikan Preview" : "Tampilkan Preview"}
             </button>
-            <button onClick={simpan} className={btn}>
-              <Save className="size-4" /> Simpan Draft
-            </button>
+            {idEdit === null && (
+              <button onClick={simpan} className={btn}>
+                <Save className="size-4" /> Simpan Draft
+              </button>
+            )}
             <button onClick={() => window.print()} className={btn}>
               <Printer className="size-4" /> Cetak
             </button>
@@ -458,19 +533,32 @@ export default function PesananBaruPage() {
             </button>
             <button
               onClick={simpanPesanan}
-              disabled={menyimpan}
+              disabled={menyimpan || memuatOrder}
               className="flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-medium text-black hover:bg-neutral-200 disabled:opacity-60"
             >
               <Check className="size-4" />
-              {menyimpan ? "Menyimpan..." : "Simpan Pesanan"}
+              {menyimpan
+                ? "Menyimpan..."
+                : idEdit !== null
+                  ? "Simpan Perubahan"
+                  : "Simpan Pesanan"}
             </button>
           </div>
         </div>
         <p className="mt-2 min-h-5 text-xs text-neutral-500">
-          {msg}{" "}
-          <button onClick={muat} className="underline hover:text-neutral-300">
-            Muat draft
-          </button>
+          {memuatOrder ? "Memuat pesanan..." : msg}{" "}
+          {idEdit === null ? (
+            <button onClick={muat} className="underline hover:text-neutral-300">
+              Muat draft
+            </button>
+          ) : (
+            <Link
+              href="/dashboard"
+              className="underline hover:text-neutral-300"
+            >
+              Kembali ke dashboard
+            </Link>
+          )}
         </p>
 
         <div
@@ -478,6 +566,27 @@ export default function PesananBaruPage() {
         >
           {/* Form */}
           <div className="space-y-4">
+            {idEdit !== null && (
+              <section className={card}>
+                <h2 className="text-sm font-medium">Status Pesanan</h2>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {STATUS.map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => set("status", st)}
+                      className={`rounded-lg border px-4 py-2 text-sm transition-colors ${
+                        form.status === st
+                          ? "border-orange-500/60 bg-orange-500/15 text-orange-300"
+                          : "border-white/10 bg-[#1c1c1c] text-neutral-300 hover:bg-white/10"
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
             <section className={card}>
               <h2 className="text-sm font-medium">Data Pelanggan & Acara</h2>
               <p className="mt-1 text-xs text-neutral-500">
@@ -591,6 +700,7 @@ export default function PesananBaruPage() {
                     onChange={(e) => {
                       set("paket", e.target.value);
                       setPilihan({});
+                      setAwal(null);
                     }}
                   >
                     <option value="">
@@ -648,11 +758,11 @@ export default function PesananBaruPage() {
                                 onClick={() =>
                                   setPilihan((v) => ({
                                     ...v,
-                                    [i]: v[i] === p ? "" : p,
+                                    [i]: pil(i, x) === p ? "" : p,
                                   }))
                                 }
                                 className={`rounded-lg border px-3 py-1.5 text-sm transition-colors ${
-                                  pilihan[i] === p
+                                  pil(i, x) === p
                                     ? "border-orange-500/60 bg-orange-500/15 text-orange-300"
                                     : "border-white/10 bg-[#141414] text-neutral-300 hover:bg-white/10"
                                 }`}
@@ -761,5 +871,14 @@ export default function PesananBaruPage() {
         </div>
       </div>
     </AppShell>
+  );
+}
+
+// useSearchParams (membaca ?id=) perlu dibungkus Suspense di App Router
+export default function PesananBaruPage() {
+  return (
+    <Suspense fallback={null}>
+      <PesananForm />
+    </Suspense>
   );
 }
